@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
+import org.bouncycastle.util.Properties;
+
 /**
  * A parser for ASN.1 streams which also returns, where possible, parsers for the objects it encounters.
  */
@@ -12,6 +14,8 @@ public class ASN1StreamParser
     private final InputStream _in;
     private final int _limit;
     private final byte[][] tmpBuffers;
+    private final int level;
+    private final int maxLevel;
 
     public ASN1StreamParser(InputStream in)
     {
@@ -30,9 +34,17 @@ public class ASN1StreamParser
 
     ASN1StreamParser(InputStream in, int limit, byte[][] tmpBuffers)
     {
+        this(in, limit, tmpBuffers, 0,
+            Properties.asInteger(ASN1InputStream.MAX_CONS_DEPTH, ASN1InputStream.DEFAULT_MAX_CONS_DEPTH));
+    }
+
+    ASN1StreamParser(InputStream in, int limit, byte[][] tmpBuffers, int level, int maxLevel)
+    {
         this._in = in;
         this._limit = limit;
         this.tmpBuffers = tmpBuffers;
+        this.level = level;
+        this.maxLevel = maxLevel;
     }
 
     public ASN1Encodable readObject() throws IOException
@@ -73,7 +85,7 @@ public class ASN1StreamParser
             }
 
             IndefiniteLengthInputStream indIn = new IndefiniteLengthInputStream(_in, _limit);
-            ASN1StreamParser sp = new ASN1StreamParser(indIn, _limit, tmpBuffers);
+            ASN1StreamParser sp = createSubParser(indIn, _limit);
 
             int tagClass = tagHdr & BERTags.PRIVATE;
             if (0 != tagClass)
@@ -98,7 +110,7 @@ public class ASN1StreamParser
                 return parseImplicitPrimitive(tagNo, defIn);
             }
 
-            ASN1StreamParser sp = new ASN1StreamParser(defIn, defIn.getLimit(), tmpBuffers);
+            ASN1StreamParser sp = createSubParser(defIn, defIn.getLimit());
 
             int tagClass = tagHdr & BERTags.PRIVATE;
             if (0 != tagClass)
@@ -273,6 +285,17 @@ public class ASN1StreamParser
         }
         while ((tagHdr = _in.read()) >= 0);
         return v;
+    }
+
+    private ASN1StreamParser createSubParser(InputStream sub, int limit)
+        throws IOException
+    {
+        if (this.level >= this.maxLevel)
+        {
+            throw new IOException("maximum nested construction level reached - increase " + ASN1InputStream.MAX_CONS_DEPTH + " (currently " + maxLevel + ")");
+        }
+
+        return new ASN1StreamParser(sub, limit, tmpBuffers, level + 1, maxLevel);
     }
 
     private void set00Check(boolean enabled)
